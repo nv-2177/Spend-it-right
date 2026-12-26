@@ -8,7 +8,7 @@ from sir.server import make_app
 @pytest.fixture(scope="session")
 def planner(tmp_path_factory):
     path = tmp_path_factory.mktemp("data")
-    data.make_synthetic(150, out=path)
+    data.generate(320, out=path)
     return Planner(path=path)
 
 @pytest.fixture(scope="session")

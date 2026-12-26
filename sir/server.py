@@ -16,6 +16,11 @@ class BriefIn(BaseModel):
     brief: str = Field(max_length=4000)
     budget: int | None = Field(None, gt=0, le=10**10)
     product: str | None = None
+    budget_from: Literal["brief", "box", "minimum"] | None = None
+
+class CheckIn(BaseModel):
+    brief: str = Field(max_length=4000)
+    budget: int | None = Field(None, le=10**10)
 
 class TextIn(BaseModel):
     plan_id: int
@@ -39,9 +44,6 @@ class ReplanIn(BaseModel):
     plan_id: int
     changes: Changes
 
-class CommentsIn(BaseModel):
-    comments: str = Field(max_length=50_000)
-
 class Store:
     def __init__(self, path):
         self.path = path
@@ -52,7 +54,7 @@ class Store:
         return sqlite3.connect(self.path)
 
     def save(self, product, result, parent=None):
-        result = {**result, "schema": 2, "created": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+        result = {**result, "schema": 3, "created": datetime.now(timezone.utc).isoformat(timespec="seconds")}
         with closing(self._open()) as db, db:
             cur = db.execute("insert into plans(parent, product, body) values(?,?,?)", (parent, product, json.dumps(result)))
             return {**result, "plan_id": cur.lastrowid, "parent": parent, "approved": False}
@@ -68,7 +70,7 @@ class Store:
         out = []
         for pid, parent, product, body, approved in rows:
             b = json.loads(body)
-            if b.get("schema") == 2:  # versions saved by the first build lack the fields shown here
+            if b.get("schema") == 3:  # versions saved by the first build lack the fields shown here
                 out.append(dict(plan_id=pid, parent=parent, product=product, approved=bool(approved), created=b["created"],
                                 budget=b["budget"], spend=b["spend"], creators=len(b["rows"]), views=b["totals"]["views"][1]))
         return out
@@ -80,28 +82,46 @@ class Store:
 def fail(why, **extra):
     return {"ok": False, "why": why, **extra}
 
-def make_app(planner=None, db=data.ROOT / "plans.db"):
+def make_app(planner=None, db=None):
     planner = planner or load_planner()
-    store = Store(db)
+    store = Store(db or planner.path / "plans.db")
     lock = threading.Lock()  # the planner's caches are shared between request threads
     app = FastAPI(title="Spend It Right")
 
     @app.get("/api/info")
     def info():
-        report = data.ROOT / "metrics.json"
+        report = planner.path / "metrics.json"
         return {"source": planner.source, "llm": llm.available(), "products": list(brief.PRODUCTS),
                 "creators": len(planner.base), "metrics": json.loads(report.read_text()) if report.exists() else None}
+
+    SOURCES = {"brief": "the brief", "box": "the budget box", "minimum": "the minimum budget"}
+
+    @app.post("/api/check")
+    def check(body: CheckIn):
+        """Read the brief and budget box while the manager types. Nothing is saved."""
+        with lock:
+            req = brief.parse(body.brief)
+            stated, box = req["budget"], body.budget if body.budget and body.budget > 0 else None
+            active = box or stated
+            least = planner.minimum_budget(req["product"]) if req["product"] else None
+            return {"ok": True, "product": req["product"], "brief_budget": stated, "budget": active,
+                    "conflict": bool(stated and box and stated != box), "min_budget": least,
+                    "workable": None if not (active and least) else active >= least}
 
     @app.post("/api/plan")
     def plan(body: BriefIn):
         with lock:
             req = brief.parse(body.brief)
-            req["brief_budget"], req["budget_from"] = req["budget"], "the brief"
-            req["brief_text"], req["budget_box"] = body.brief, body.budget
-            if body.budget:
-                req["budget"], req["budget_from"] = body.budget, "the budget box"
+            stated, box = req["budget"], body.budget
             if body.product in brief.PRODUCTS:
                 req["product"], req["categories"] = body.product, brief.PRODUCTS[body.product][0]
+            chosen = body.budget_from
+            if not chosen:
+                if stated and box and stated != box:
+                    return fail(f"The brief says {rupees(stated)} and the budget box says {rupees(box)}. Which should be used?",
+                                conflict=True, brief_budget=stated, box_budget=box, requirements=req)
+                chosen = "brief" if stated else "box"
+            req["budget"] = stated if chosen == "brief" and stated else box or stated
             req["missing"] = [k for k in ("product", "budget") if not req[k]]
             if req["missing"]:
                 ask = {"product": "what you are selling (" + ", ".join(brief.PRODUCTS) + ")", "budget": "the total budget, for example ₹5,00,000"}
@@ -109,7 +129,11 @@ def make_app(planner=None, db=data.ROOT / "plans.db"):
             cons = {"budget": req["budget"], "engagement": req["engagement"], "categories": req["categories"]}
             res = planner.plan(req["product"], cons)
             if not res["ok"]:
-                return res
+                return {**res, "brief_budget": stated, "box_budget": box}
+            # From here there is one budget: the brief and the box are rewritten to match it.
+            req["budget_from"] = SOURCES["brief" if chosen == "box" and stated == req["budget"] else chosen]
+            req["brief_text"] = brief.with_budget(body.brief, req["budget"])
+            req["budget_box"] = req["budget"]
             res["requirements"] = req
             return store.save(req["product"], res)
 
@@ -143,7 +167,8 @@ def make_app(planner=None, db=data.ROOT / "plans.db"):
         res["requirements"] = {**old["requirements"], "product": product, "budget": res["budget"],
                                "engagement": res["constraints"]["engagement"]}
         if res["budget"] != old["budget"]:
-            res["requirements"]["budget_from"] = "your change"
+            res["requirements"].update(budget_from="your change", budget_box=res["budget"],
+                                       brief_text=brief.with_budget(old["requirements"]["brief_text"], res["budget"]))
         return store.save(product, res, parent)
 
     @app.post("/api/replan")
@@ -205,7 +230,7 @@ def make_app(planner=None, db=data.ROOT / "plans.db"):
     @app.get("/api/plans/{plan_id}")
     def one(plan_id: int):
         row = store.get(plan_id)
-        if not row or row["body"].get("schema") != 2:
+        if not row or row["body"].get("schema") != 3:
             return JSONResponse(fail("Plan not found."), status_code=404)
         return {**row["body"], "plan_id": plan_id, "parent": row["parent"], "approved": row["approved"]}
 
@@ -244,7 +269,7 @@ def make_app(planner=None, db=data.ROOT / "plans.db"):
     @app.get("/api/plans/{plan_id}/export.{kind}")
     def download(plan_id: int, kind: Literal["csv", "pdf"]):
         row = store.get(plan_id)
-        if not row or row["body"].get("schema") != 2:
+        if not row or row["body"].get("schema") != 3:
             return JSONResponse(fail("Plan not found."), status_code=404)
         make, media = (export.to_csv, "text/csv") if kind == "csv" else (export.to_pdf, "application/pdf")
         return Response(make({**row, "id": plan_id}), media_type=media,
@@ -272,10 +297,6 @@ def make_app(planner=None, db=data.ROOT / "plans.db"):
                 out["not_selected"] = planner.excluded_because(product, t, creator_id, {"constraints": old["constraints"], "score": plan_score(t, old)})
             return out
 
-    @app.post("/api/comments")
-    def comments(body: CommentsIn):
-        return {"ok": True, **audit.check_comments(body.comments.splitlines())}
-
     dist = data.ROOT / "web" / "dist"
     if dist.exists():
         app.mount("/", StaticFiles(directory=dist, html=True), name="web")
@@ -284,7 +305,7 @@ def make_app(planner=None, db=data.ROOT / "plans.db"):
 def markdown(plan_id, row):
     p, q = row["body"], row["body"]["requirements"]
     rng = lambda x: f"{x[1]:,} ({x[0]:,} to {x[2]:,})"
-    lines = [f"# Campaign plan, version {plan_id} ({'APPROVED' if row['approved'] else 'draft'})", "",
+    lines = [f"# Campaign plan, version {plan_id} ({'APPROVED' if row['approved'] else 'draft'})", "", "**Simulated data**", "",
              f"Product: {row['product']} | Objectives: {', '.join(q['objectives']) or 'not stated'} | Engagement weight: {q['engagement']:.0%}",
              f"Budget: ₹{p['budget']:,} | Spend: ₹{p['spend']:,} | Reserve: ₹{p['reserve']:,}",
              f"Expected views: {rng(p['totals']['views'])}", f"Expected likes: {rng(p['totals']['likes'])}",
@@ -295,7 +316,7 @@ def markdown(plan_id, row):
         lines += ["", f"## {r['alias']}"] + [f"- {w}" for w in r["why"] + r["flags"]] + ["", "Could be wrong if:"] + [f"- {w}" for w in r["wrong"]]
     lines += ["", "## Left out"] + [f"- {s['alias']}: {s['why']}" for s in p["sacrificed"]]
     lines += ["", "## Limits of this plan", f"- Data: {p['source']['name']}, posts up to {p['data_end']}.",
-              "- Creator prices are simulated. Audience age and location are unknown.",
+              "- All creators, posts and prices are simulated. Audience age and location are unknown.",
               "- Risk flags are reasons to review, not proof of fraud."]
     return "\n".join(lines) + "\n"
 

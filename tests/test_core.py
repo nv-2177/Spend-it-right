@@ -50,7 +50,7 @@ def test_emerging_handles_short_histories():
     assert audit.emerging(c, p).to_dict() == {1: True, 2: False}
 
 def test_features_never_see_the_current_or_later_posts(tmp_path):
-    data.make_synthetic(12, out=tmp_path)
+    data.generate(16, out=tmp_path)
     c, p, g = data.load(tmp_path)
     before = model.features(c, p, g)
     changed, later = p.copy(), g.copy()
@@ -64,7 +64,7 @@ def test_features_never_see_the_current_or_later_posts(tmp_path):
 def test_end_to_end(tmp_path):
     from sir.core import Planner
     from sir.server import make_app
-    data.make_synthetic(150, out=tmp_path)
+    data.generate(320, out=tmp_path)
     client = TestClient(make_app(Planner(path=tmp_path), db=tmp_path / "p.db"))
     r = client.post("/api/plan", json={"brief": "sunscreen launch, budget ₹10,00,000"}).json()
     assert r["ok"] and r["spend"] <= 900000 and r["totals"]["views"][0] <= r["totals"]["views"][2]

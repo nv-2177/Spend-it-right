@@ -5,7 +5,7 @@ Intervals are widened by split-conformal calibration on a later slice of time.
 import numpy as np, pandas as pd
 import xgboost as xgb
 
-CATS = ["beauty", "fashion", "fitness", "food", "travel", "tech", "gaming", "education", "music", "entertainment"]
+from .data import CATS
 TARGETS = {"views": ("lv", "views_med20"), "likes": ("ll", "med20"), "comments": ("lc", "com_med20")}
 FEATURES = ["med5", "med20", "std20", "slope", "views_med5", "views_med20", "views_std20", "com_med20",
             "gap", "n_prior", "log_followers", "followers_growth", "views_per_follower",

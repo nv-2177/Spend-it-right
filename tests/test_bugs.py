@@ -41,13 +41,9 @@ def test_editing_the_brief_marks_the_plan_out_of_date(page):
     page.get_by_label(BRIEF).first.fill("We have a snack brand")
     assert_not_actionable(page)
 
-def test_the_budget_that_wins_is_stated(page):
+def test_the_budget_in_use_is_stated(page):
     page.get_by_label(BRIEF).first.fill("Sunscreen launch, budget ₹10,00,000")
-    page.get_by_label(re.compile("Budget in rupees")).fill("500000")
-    page.get_by_role("button", name="Create plan").click()
-    page.get_by_test_id("results").wait_for()
-    note = page.get_by_test_id("budget-source").inner_text()
-    assert "5,00,000" in note and "10,00,000" in note
+    page.get_by_test_id("active-budget").get_by_text(re.compile("₹10,00,000, from the brief")).wait_for()
 
 # 3 ----------------------------------------------------------------------------------------------
 def test_suggestions_only_name_creators_on_the_page(page):
@@ -81,13 +77,13 @@ def test_blocked_plan_names_the_limit_and_the_smallest_budget():
     assert "30%" in r["why"] and "₹300" in r["why"] and "₹20,000" in r["why"]
     least = r["min_budget"]
     assert optimiser.solve(t, {"budget": least})["ok"]
-    assert not optimiser.solve(t, {"budget": least - 100})["ok"]
+    assert not optimiser.solve(t, {"budget": least - 1})["ok"]
     assert f"₹{least:,}" in r["why"]
 
 def test_blocked_by_minimum_number_of_creators():
     t = creators([20_000] * 8)
     r = optimiser.solve(t, {"budget": 70_000})  # one post fits the cap (21,000) but four do not fit 90%
-    assert not r["ok"] and "at least 4 creators" in r["why"] and r["min_budget"] == 88_900
+    assert not r["ok"] and "at least 4 creators" in r["why"] and r["min_budget"] == 88_889
 
 def test_cheap_creators_are_not_lost_when_the_budget_is_small():
     """The shortlist keeps the cheapest creators, even when hundreds of others score better."""

@@ -1,6 +1,5 @@
 .venv
-data/raw
+data
 web/node_modules
 web/dist
-plans.db
 __pycache__

@@ -1,4 +1,3 @@
-# Prepare data/ and models/ first (see README); they are copied into the image.
 FROM node:24-slim AS web
 WORKDIR /web
 COPY web/package*.json ./
@@ -12,10 +11,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY sir/ sir/
-COPY data/*.csv data/SOURCE.json data/
-COPY models/ models/
-COPY metrics.json .
 COPY --from=web /web/dist web/dist
+# Generate the simulated data and train while building, so the container starts quickly.
+RUN python -m sir.evaluate
 ENV HOST=0.0.0.0
 EXPOSE 8000
 CMD ["python", "-m", "sir.server"]

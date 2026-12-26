@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { api } from './api.js'
+import { api, rupees } from './api.js'
 import { Icon, Note, Loading } from './ui.jsx'
 import Brief, { EXAMPLES } from './pages/Brief.jsx'
 import Plan from './pages/Plan.jsx'
@@ -25,6 +25,9 @@ export default function App() {
   const [msg, setMsg] = useState(null)
   const [busy, setBusy] = useState(false)
   const [open, setOpen] = useState(null)        // creator shown in the side panel
+  const [check, setCheck] = useState(null)      // what the server reads from the brief and budget box
+  const [ask, setAsk] = useState(null)          // two different budgets: ask which
+  const fromBrief = useRef(null)                // budget last read from the brief
 
   useEffect(() => { api('/api/info').then(r => r.source ? setInfo(r) : setMsg({ kind: 'error', text: r.why })) }, [])
   useEffect(() => {
@@ -32,23 +35,48 @@ export default function App() {
     addEventListener('hashchange', on)
     return () => removeEventListener('hashchange', on)
   }, [])
+  /* While typing: read the brief, keep the box in step with it, and validate. */
+  useEffect(() => {
+    setAsk(null)
+    let current = true
+    const timer = setTimeout(async () => {
+      const r = await api('/api/check', { brief: text, budget: budget ? Math.round(Number(budget)) : null })
+      if (!current || !r.ok) return
+      const before = fromBrief.current
+      fromBrief.current = r.brief_budget
+      // The box follows the brief unless the manager typed something different into it.
+      if (r.brief_budget !== before && (budget === '' || budget === String(before))) setBudget(r.brief_budget ? String(r.brief_budget) : '')
+      setCheck(r)
+    }, 300)
+    return () => { current = false; clearTimeout(timer) }
+  }, [text, budget])
   const go = p => { location.hash = p; setPage(p); window.scrollTo(0, 0) }
 
   const edited = !!(plan && made && (text !== made.text || budget !== made.budget))
   const stale = !!plan && (edited || !!failed || busy)
 
   function take(r) {
+    // One budget everywhere: the brief and the box show what this plan uses.
+    const q = r.requirements, inputs = { text: q.brief_text, budget: String(q.budget_box) }
+    fromBrief.current = null
+    setText(inputs.text); setBudget(inputs.budget); setMade(inputs)
     setPlan(r)
     setFailed(null)
   }
-  async function create() {
-    setBusy(true); setMsg(null); go('plan')
+  /* choice: which budget the manager picked, when there was something to pick. */
+  async function create(choice, value) {
+    setBusy(true); setMsg(null); setAsk(null)
     const ticket = ++latest.current
-    const r = await api('/api/plan', { brief: text, budget: budget ? Number(budget) : null })
+    const box = value ?? (budget ? Math.round(Number(budget)) : null)
+    if (value !== undefined) setBudget(String(value))
+    const r = await api('/api/plan', { brief: text, budget: box, budget_from: choice || null })
     if (ticket !== latest.current) return
     setBusy(false)
-    if (r.ok) { take(r); setMade({ text, budget }) }
-    else { setPlan(null); setOpen(null); setMsg({ kind: 'error', text: r.why }); go('brief') }
+    if (r.ok) { take(r); go('plan'); return }
+    // Nothing from an earlier request may look current.
+    setPlan(null); setOpen(null); go('brief')
+    if (r.conflict) setAsk(r)
+    else setMsg({ kind: 'error', text: r.why, min: r.min_budget, fresh: true })
   }
   async function request(url, body) {
     setBusy(true); setMsg(null)
@@ -66,11 +94,7 @@ export default function App() {
   const revise = t => t.trim() ? request('/api/revise', { plan_id: plan.plan_id, text: t }) : null
   const replan = changes => request('/api/replan', { plan_id: plan.plan_id, changes })
 
-  /* Show a saved version, with the brief it came from. */
-  function show(v) {
-    const q = v.requirements, from = { text: q.brief_text, budget: q.budget_box ? String(q.budget_box) : '' }
-    setText(from.text); setBudget(from.budget); setMade(from); take(v); setMsg(null); setOpen(null)
-  }
+  function show(v) { take(v); setMsg(null); setOpen(null) }
   async function openVersion(id) {
     const r = await api(`/api/plans/${id}`)
     if (r.plan_id) show(r)
@@ -85,7 +109,7 @@ export default function App() {
 
   const locked = !!plan?.approved
   const canEdit = !!plan && !busy && !edited && !locked
-  const ctx = { info, plan, stale, edited, failed, busy, locked, canEdit, text, setText, budget, setBudget, create, revise, replan, approve, go,
+  const ctx = { info, plan, stale, edited, failed, busy, locked, canEdit, text, setText, budget, setBudget, check, ask, create: (c, v) => create(c, v), revise, replan, approve, go,
     openCreator: setOpen, openVersion, undo: () => openVersion(plan.parent), restore: () => { setFailed(null); setMsg(null) } }
   const View = { brief: Brief, plan: Plan, creators: Creators, compare: Compare, history: History, data: Evidence }[page] || Brief
   const needsPlan = ['plan', 'creators', 'compare'].includes(page)
@@ -104,7 +128,11 @@ export default function App() {
       <DataBadges info={info} />
       {msg && page !== 'data' && <Note kind={msg.kind} icon={msg.kind ? 'warn' : 'info'} role={msg.kind ? 'alert' : 'status'}>
         {msg.text}
-        {msg.min && canEdit && <div><button className="small" onClick={() => replan({ budget: msg.min })}>Use the smallest budget</button></div>}
+        {msg.min && (msg.fresh || canEdit) && <div className="row">
+          {check?.brief_budget && <button className="small ghost" disabled={check.brief_budget < msg.min} title={check.brief_budget < msg.min ? 'Below the smallest workable budget' : undefined}
+            onClick={() => msg.fresh ? create('brief', check.brief_budget) : replan({ budget: check.brief_budget })}>Use {rupees(check.brief_budget)} from brief</button>}
+          <button className="small" onClick={() => msg.fresh ? create('minimum', msg.min) : replan({ budget: msg.min })}>Use minimum budget {rupees(msg.min)}</button>
+        </div>}
       </Note>}
       {needsPlan && !plan ? (busy
         ? <section className="card empty"><Loading>Building the plan. The first one for a product takes a few seconds.</Loading></section>

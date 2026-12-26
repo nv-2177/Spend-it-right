@@ -24,8 +24,5 @@ export function PlanHead({ title, plan, stale, edited, failed, busy, approve, un
 }
 
 export function budgetSource(plan) {
-  const q = plan.requirements
-  return q.budget_from === 'the budget box' && q.brief_budget && q.brief_budget !== plan.budget
-    ? `${rupees(plan.budget)} from the budget box, overriding ${rupees(q.brief_budget)} in the brief.`
-    : `${rupees(plan.budget)} from ${q.budget_from}.`
+  return `${rupees(plan.budget)} from ${plan.requirements.budget_from}.`
 }

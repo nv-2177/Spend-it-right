@@ -39,12 +39,12 @@ def _programme(t, s, c, feasibility_only=False):
     gain = (s.to_numpy()[:, None] * c["decay"] ** np.arange(K)).ravel()
     per = sparse.kron(sparse.eye(n), np.ones((1, K)), format="csr")
     first = np.zeros(n * K); first[::K] = 1
-    cons = [LinearConstraint(price[None, :], -np.inf, B * (1 - c["reserve"])),
-            LinearConstraint(per.multiply(price).tocsr(), -np.inf, c["max_share"] * B),  # total per creator
+    cons = [LinearConstraint(price[None, :], -np.inf, B * (1 - c["reserve"]) + 1e-6),
+            LinearConstraint(per.multiply(price).tocsr(), -np.inf, c["max_share"] * B + 1e-6),  # total per creator
             LinearConstraint(first[None, :], min(c["min_creators"], c["max_creators"]), c["max_creators"])]
     if not c["categories"] or len(c["categories"]) > 1:
         for cat in t.category.unique():
-            cons.append(LinearConstraint((price * np.repeat((t.category == cat).to_numpy(), K))[None, :], -np.inf, c["category_share"] * B))
+            cons.append(LinearConstraint((price * np.repeat((t.category == cat).to_numpy(), K))[None, :], -np.inf, c["category_share"] * B + 1e-6))
     if K > 1:  # a later post only after the earlier one
         step = sparse.diags([-np.ones(K - 1), np.ones(K - 1)], [0, 1], shape=(K - 1, K))
         cons.append(LinearConstraint(sparse.kron(sparse.eye(n), step, format="csr"), -np.inf, 0))
@@ -57,23 +57,39 @@ def _programme(t, s, c, feasibility_only=False):
 
 def _feasible(t, s, c, budget):
     c = {**c, "budget": budget}
-    keep = t.price <= c["max_share"] * budget
+    keep = t.price <= c["max_share"] * budget + 1e-6
     if not keep.any() or any(p not in t.index[keep] for p in c["pinned"]):
         return False
     return _programme(t[keep], s[keep], c, feasibility_only=True)[0].x is not None
 
 def smallest_budget(t, s, c):
-    """Smallest budget (to ₹100) with any valid plan. Every spending limit grows with the budget."""
-    hi = 100
+    """Smallest whole-rupee budget with any valid plan. Every spending limit grows with the budget."""
+    if not _feasible(t, s, c, 10**10):
+        return None
+    lo, hi = 0, 1
     while not _feasible(t, s, c, hi):
-        hi *= 2
-        if hi > 10**10:
-            return None
-    lo = hi // 2
-    while hi - lo > 100:
-        mid = (lo + hi) // 200 * 100
+        lo, hi = hi, hi * 2
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
         lo, hi = (lo, mid) if _feasible(t, s, c, mid) else (mid, hi)
-    return int(hi)
+    return hi
+
+def _eligible(table, c):
+    """Creators allowed by the category, risk and exclusion filters, with the value of one post."""
+    t = table[~table.index.isin(c["excluded"])]
+    if c["categories"]:
+        t = t[t.category.isin(c["categories"])]
+    if c["low_risk_only"]:
+        t = t[t.risk == "low"]
+    if t.empty:
+        return t, None
+    s = score(t, c)
+    return t[s > 0], s[s > 0]
+
+def minimum_budget(table, constraints):
+    c = {**DEFAULTS, **constraints}
+    t, s = _eligible(table, c)
+    return None if t.empty else smallest_budget(t, s, c)
 
 def why_blocked(t, s, c):
     """Name the limit that stops a plan, with its numbers. t holds every eligible creator."""
@@ -105,19 +121,13 @@ def why_blocked(t, s, c):
 
 def solve(table, constraints):
     c = {**DEFAULTS, **constraints}
-    t = table[~table.index.isin(c["excluded"])]
-    if c["categories"]:
-        t = t[t.category.isin(c["categories"])]
-    if c["low_risk_only"]:
-        t = t[t.risk == "low"]
+    t, s = _eligible(table, c)
     if t.empty:
         return {"ok": False, "why": "No creator is left after the category, risk and exclusion filters.", "min_budget": None}
-    s = score(t, c)
-    t, s = t[s > 0], s[s > 0]
     if any(p not in t.index for p in c["pinned"]):
         return {"ok": False, "why": "A pinned creator is excluded, outside the categories or held back for high risk. Unpin them to continue.",
                 "min_budget": None}
-    fits = t.price <= c["max_share"] * c["budget"]
+    fits = t.price <= c["max_share"] * c["budget"] + 1e-6
     res = None
     if fits.any() and all(p in t.index[fits] for p in c["pinned"]):
         res, (used, values, gain) = _programme(t[fits], s[fits], c)

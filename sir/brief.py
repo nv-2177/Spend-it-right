@@ -18,20 +18,37 @@ PRODUCTS = {
     "luggage": (["travel"], "travel backpack luggage trip packing"),
 }
 
-def money(text):
-    """Rupee amount in the text. Currency marks and lakh/crore win over a number that merely follows "budget"."""
+def money_match(text):
+    """(amount, start, end) of the budget in the text, or None.
+
+    Currency marks and lakh/crore win over a number that merely follows "budget"."""
     num, unit = r"(\d[\d,]*(?:\.\d+)?)", r"(lakhs?|lacs?|crores?|cr|k)"
-    patterns = [(rf"(?:₹|\brs\.?|\binr\b)\s*{num}\s*{unit}?\b", 0),
+    patterns = [(rf"(?:₹|\brs\.?|\binr\b)\s*{num}(?:\s*{unit}\b)?", 0),
                 (rf"{num}\s*(lakhs?|lacs?|crores?)\b", 0),
-                (rf"budget\D{{0,20}}?{num}\s*{unit}?\b", 1000)]  # so "budget phone for ages 18-24" is not ₹18
+                (rf"budget\D{{0,20}}?{num}(?:\s*{unit}\b)?", 1000)]  # so "budget phone for ages 18-24" is not ₹18
     for pattern, floor in patterns:
         for m in re.finditer(pattern, text, re.I):
             u = (m.group(2) or "").lower()
             mult = 1e5 if u.startswith(("lakh", "lac")) else 1e7 if u.startswith("cr") else 1e3 if u == "k" else 1
-            value = int(float(m.group(1).replace(",", "")) * mult)
+            value = int(round(float(m.group(1).replace(",", "")) * mult))
             if value > 0 and value >= floor:
-                return value
+                # For "budget ... 500000" only the amount is replaced, not the words before it.
+                start = m.start(1) if floor else m.start()
+                return value, start, m.end()
     return None
+
+def money(text):
+    found = money_match(text)
+    return found[0] if found else None
+
+def with_budget(text, value):
+    """The same brief with its budget changed. A brief without a budget is returned as it is."""
+    found = money_match(text)
+    if not found or found[0] == value:
+        return text
+    number = text[found[1]:found[2]]
+    tail = number[len(number.rstrip(" ,.")):]  # keep punctuation that followed the number
+    return text[:found[1]] + rupees(value) + tail + text[found[2]:]
 
 def parse(text):
     low = text.lower()

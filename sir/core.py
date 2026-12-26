@@ -5,11 +5,10 @@ import joblib
 from . import data, model, audit, trends, optimiser, brief
 from .optimiser import rupees
 
-MODELS = data.ROOT / "models" / "performance.joblib"
-
 class Planner:
-    def __init__(self, path=data.DATA, price_seed=1, price_scale=1.0, as_of=None, models=None):
+    def __init__(self, path=data.DATA, as_of=None, models=None):
         c, p, g = data.load(path)
+        self.path = path
         self.source = data.source(path)
         as_of = pd.Timestamp(as_of) if as_of is not None else p.published_at.max() + pd.Timedelta(days=1)
         self.posts = p[p.published_at < as_of]
@@ -19,7 +18,7 @@ class Planner:
         self.models = models or model.fit(model.features(c, p, g))
         rows = model.upcoming(c, p, g, as_of)
         pred = model.predict(self.models, rows)
-        t = audit.audit(self.creators, self.posts, self.growth)
+        t = audit.audit(self.creators, self.posts, self.growth, comments=data.comments(path))
         t = t.loc[t.index.intersection(rows.index)].copy()
         for name, z in pred.items():
             t = t.join(pd.DataFrame(z, index=rows.index, columns=[f"{name}{q}" for q in (10, 50, 90)]))
@@ -28,13 +27,21 @@ class Planner:
         recent = self.posts[self.posts.published_at >= as_of - pd.Timedelta(days=90)].creator_id.unique()
         t = t[t.index.isin(recent)]
         t["emerging"] = audit.emerging(self.creators, self.posts).reindex(t.index).fillna(False).astype(bool)
-        t["price"] = data.prices(self.creators, price_seed, price_scale).reindex(t.index)
+        t["price"] = c.set_index("creator_id").price.reindex(t.index)
         t["alias"] = c.set_index("creator_id").alias.reindex(t.index)
         self.base = t
         self.brand = audit.BrandIndex(self.posts)
         self.ids = {a: int(i) for i, a in t.alias.items()}
         self.share = trends.weekly_share(self.posts, min_creators=15)
         self.overall = trends.forecast(self.share) if self.share.shape[1] else pd.DataFrame()
+        self._minimum = {}
+
+    def minimum_budget(self, product):
+        """Smallest budget a new plan for this product can work with, under the default limits."""
+        if product not in self._minimum:
+            cons = {"categories": brief.PRODUCTS[product][0]}
+            self._minimum[product] = optimiser.minimum_budget(self.table(product), cons)
+        return self._minimum[product]
 
     # ---- Trend Scout ----
     @lru_cache(maxsize=16)
@@ -206,10 +213,13 @@ class Planner:
                     predicted={k: [int(r[f"{k}10"]), int(r[f"{k}50"]), int(r[f"{k}90"])] for k in ("views", "likes", "comments")})
 
 def load_planner(path=data.DATA):
-    """Use the saved models if they were trained on this data source, else train."""
-    models = None
-    if MODELS.exists():
-        saved = joblib.load(MODELS)  # written by sir.evaluate on this machine
-        if saved["source"] == data.source(path) and saved["features"] == model.FEATURES:
-            models = saved["models"]
-    return Planner(path=path, models=models)
+    """Everything needed on a fresh copy: generate the data, train and evaluate, then load."""
+    from . import evaluate  # evaluate imports this module
+    data.ensure(path)
+    model_file = path / "model.joblib"
+    saved = joblib.load(model_file) if model_file.exists() else None  # written by sir.evaluate on this machine
+    if not saved or saved["source"] != data.source(path) or saved["features"] != model.FEATURES or not (path / "metrics.json").exists():
+        print("Training models and evaluating them (about a minute, first run only)...", flush=True)
+        evaluate.run(path)
+        saved = joblib.load(model_file)
+    return Planner(path=path, models=saved["models"])

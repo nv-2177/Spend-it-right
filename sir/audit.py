@@ -9,7 +9,7 @@ UNSAFE = {"gambling": r"gambling|betting|casino|poker", "tobacco or vaping": r"\
           "alcohol": r"liquor|whisk(?:e)?y|vodka|\bbeer\b|\bdrunk\b", "adult content": r"\bnsfw\b|porn|onlyfans|\bnude",
           "weapons": r"\bguns?\b|firearm|ammunition", "drugs": r"\bweed\b|marijuana|cannabis"}
 
-def audit(creators, posts, growth=None, as_of=None):
+def audit(creators, posts, growth=None, as_of=None, comments=None):
     """One row per creator: detection measures, flags in plain words and a risk level."""
     last = posts.groupby("creator_id").tail(30).copy()
     last["com"] = last.comments.astype(float)
@@ -37,6 +37,13 @@ def audit(creators, posts, growth=None, as_of=None):
         # A jump counts only if it is both large and far above the creator's own normal week.
         a["jump"] = top.where((top > np.log(1.25)) & (top > 8 * typical.clip(lower=0.002)), 0).reindex(a.index).fillna(0)
 
+    a["repeated"], a["generic"] = np.nan, np.nan
+    if comments is not None:
+        for cid, group in comments[comments.creator_id.isin(a.index)].groupby("creator_id"):
+            found = check_comments(group.text.astype(str).tolist())
+            if "repeated" in found:
+                a.loc[cid, ["repeated", "generic"]] = found["repeated"], found["generic"]
+
     tier = pd.cut(a.followers, [0, 1e4, 1e5, 5e5, np.inf], labels=False)
     peer = [tier, a.category]
     def below(col, q):
@@ -51,6 +58,7 @@ def audit(creators, posts, growth=None, as_of=None):
                           "Comments per like ({comment_ratio:.2f}) is unusual for similar creators"),
         "jump": (a.jump > 0, "Followers rose sharply in a single week during the past year"),
         "spikes": (a.spikes >= 4, "{spikes:.0f} of the last 30 posts spike far above the creator's normal likes"),
+        "comments": (a.generic >= 0.4, "{generic:.0%} of sampled comments are generic and {repeated:.0%} are repeated"),
         "uniform": (a.uniformity < a.uniformity.quantile(0.02), "Like rate is unusually identical from post to post"),
     }
     x = np.column_stack([np.log(a.view_rate + 1e-6), np.log(a.like_rate + 1e-6), np.log(a.comment_ratio.fillna(a.comment_ratio.median()) + 1e-6),
@@ -82,12 +90,14 @@ def checklist(r):
         row("Engagement rate", f"views {r.view_rate:.1%} of followers; likes {r.like_rate:.2%} of views", "low_views", "low_likes", "high_likes"),
         row("Follower growth", "sharp one-week rise" if r.jump > 0 else "no sharp rise in the past year", "jump"),
         row("Like-to-comment ratio", "comment counts not available" if pd.isna(r.comment_ratio) else f"{r.comment_ratio:.2f} comments per like", "comment_ratio"),
-        {"parameter": "Comment authenticity", "value": "comment text is not in the dataset; paste comments to check them", "status": "not assessed"},
+        row("Comment authenticity", "no comment sample" if pd.isna(r.generic) else f"{r.generic:.0%} generic, {r.repeated:.0%} repeated in the sample", "comments"),
         row("Engagement consistency", f"{r.spikes:.0f} spike posts in the last 30", "spikes"),
         row("Engagement patterns", f"like-rate variation {r.uniformity:.2f}", "uniform"),
     ]
     if pd.isna(r.comment_ratio):
         out[2]["status"] = "not assessed"
+    if pd.isna(r.generic):
+        out[3]["status"] = "not assessed"
     return out
 
 GENERIC = re.compile(r"^(?:nice|great|good|awesome|amazing|super|cool|wow|love(?: it| this)?|first|beautiful|best|"
@@ -95,7 +105,7 @@ GENERIC = re.compile(r"^(?:nice|great|good|awesome|amazing|super|cool|wow|love(?
                      r"follow (?:me|back).*|sub(?:scribe)? (?:to )?(?:me|my).*)$")
 
 def check_comments(comments):
-    """Repetition and generic-text measures for comments a manager pastes in."""
+    """Repetition and generic-text measures for a sample of comments."""
     norm = [" ".join(re.findall(r"[a-z0-9]+", c.lower())) for c in comments if c.strip()]
     n = len(norm)
     if n < 10:

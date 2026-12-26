@@ -13,10 +13,10 @@ def to_csv(row):
     w = csv.writer(out)
     w.writerow(["creator", "category", "followers", "posts", "price_per_post_inr", "budget_inr", "views_low", "views_expected",
                 "views_high", "likes_low", "likes_expected", "likes_high", "comments_low", "comments_expected",
-                "comments_high", "risk", "price_basis", "audience", "version", "status"])
+                "comments_high", "risk", "data", "price_basis", "audience", "version", "status"])
     for r in p["rows"]:
         w.writerow([r["alias"], r["category"], r["followers"], r["posts"], r["price"], r["spend"], *r["views"], *r["likes"],
-                    *r["comments"], r["risk"], "simulated", "unknown", row["id"], "approved" if row["approved"] else "draft"])
+                    *r["comments"], r["risk"], "simulated", "simulated", "unknown", row["id"], "approved" if row["approved"] else "draft"])
     return out.getvalue().encode("utf-8-sig")
 
 def to_pdf(row):
@@ -33,9 +33,10 @@ def to_pdf(row):
                                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#DCD6F7")), ("VALIGN", (0, 0), (-1, -1), "TOP")]))
         return t
     flow = [text(f"Campaign plan, version {row['id']} ({'APPROVED' if row['approved'] else 'draft'})", "Title"),
+            text("Simulated data", "Heading3"),
             text(f"Product: {row['product']}. Budget: {rupees(p['budget'])}. Spend: {rupees(p['spend'])}. Reserve: {rupees(p['reserve'])}. "
                  f"Engagement weight: {q['engagement']:.0%}."),
-            text("Creator prices are simulated. Audience age and location are unknown.", "Heading3"),
+            text("All creators, posts and prices are simulated. Audience age and location are unknown."),
             table([["Campaign total", "Expected (low to high)"]] + [[k.title(), rng(p["totals"][k])] for k in ("views", "likes", "comments")]),
             Spacer(1, 12),
             table([["Creator", "Posts", "Budget", "Views per post", "Risk"]] +
@@ -47,5 +48,8 @@ def to_pdf(row):
     flow += [text("Limits", "Heading2"), text(f"Data: {p['source']['name']}, posts up to {p['data_end']}. "
                                               "Risk flags are reasons to review, not proof of fraud.")]
     out = io.BytesIO()
-    SimpleDocTemplate(out, pagesize=A4, title=f"Campaign plan {row['id']}").build(flow)
+    def stamp(canvas, doc):  # every page, not only the first
+        canvas.setFont("Helvetica", 9)
+        canvas.drawRightString(A4[0] - 72, A4[1] - 40, "Simulated data")
+    SimpleDocTemplate(out, pagesize=A4, title=f"Campaign plan {row['id']}").build(flow, onFirstPage=stamp, onLaterPages=stamp)
     return out.getvalue()

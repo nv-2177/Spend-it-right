@@ -81,7 +81,7 @@ def test_exports(client, plan):
     rows = list(csv.DictReader(io.StringIO(text)))
     assert [r["creator"] for r in rows] == [r["alias"] for r in plan["rows"]]
     assert sum(int(r["budget_inr"]) for r in rows) == plan["spend"]
-    assert rows[0]["price_basis"] == "simulated" and rows[0]["audience"] == "unknown"
+    assert rows[0]["data"] == "simulated" and rows[0]["price_basis"] == "simulated" and rows[0]["audience"] == "unknown"
     assert client.get("/api/plans/99999/export.pdf").status_code == 404
 
 def test_money_is_written_the_indian_way(client, plan):

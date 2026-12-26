@@ -4,7 +4,7 @@ import numpy as np, pandas as pd
 import joblib
 from . import data, model, optimiser, trends, llm, brief
 from .audit import audit
-from .core import Planner, MODELS
+from .core import Planner
 
 def accuracy(table, models):
     t3 = model.cutoffs(table)[2]
@@ -44,16 +44,16 @@ def llm_baseline(table, models, n=100, batch=20):
     return {"status": "run", "model": llm.MODEL, "posts": n, "mae_llm": float(np.mean(np.abs(y - np.log1p(np.maximum(got, 0))))),
             "mae_model": float(np.mean(np.abs(y - np.log1p(z))))}
 
-def portfolio(models, seeds=(1, 2, 3, 4, 5), budgets=(3e5, 6e5, 1e6, 2e6), products=("sunscreen", "phone", "snack")):
+def portfolio(models, path=data.DATA, seeds=(1, 2, 3, 4, 5), budgets=(3e5, 6e5, 1e6, 2e6), products=("sunscreen", "phone", "snack")):
     """Choose using only the past, then score each choice with the actual next posts of the chosen creators."""
-    c, p, g = data.load()
+    c, p, g = data.load(path)
     start = model.cutoffs(p)[2]
     future = p[p.published_at >= start]
     actual = {k: {cid: x[k].fillna(0).to_numpy(float) for cid, x in future.groupby("creator_id")} for k in ("views", "likes", "comments")}
-    base = Planner(as_of=start, models=models)
+    base = Planner(path=path, as_of=start, models=models)
     rows = []
     for seed in seeds:
-        prices = data.prices(base.creators, seed)
+        prices = data.prices(base.creators, seed)  # several price draws, not only the one the app shows
         for product in products:
             t = base.table(product).copy()
             t["price"] = prices.reindex(t.index)
@@ -83,29 +83,32 @@ def portfolio(models, seeds=(1, 2, 3, 4, 5), budgets=(3e5, 6e5, 1e6, 2e6), produ
                        for k in ("most_followed", "recent_views", "random")}
     return out
 
-def injection_check(c, p, g, share=0.02, factor=12, seed=0):
-    """Inflate the followers of a few real creators and count how many the auditor then flags."""
-    rng = np.random.default_rng(seed)
-    base = audit(c, p, g)
-    pick = rng.choice(base.index, int(len(base) * share), replace=False)
-    c2 = c.copy()
-    c2.loc[c2.creator_id.isin(pick), "followers"] *= factor
-    after = audit(c2, p, g)
-    hit = lambda a: a.loc[pick].risk.isin(["high", "medium"]).mean()
-    return dict(injected=len(pick), follower_multiplier=factor, flagged_before=float(hit(base)), flagged_after=float(hit(after)),
-                share_of_all_creators_flagged=float(base.risk.isin(["high", "medium"]).mean()))
+def detection_check(c, p, g, comments):
+    """How many of the accounts the generator made suspicious does the auditor flag?"""
+    a = audit(c, p, g, comments=comments)
+    truth = c.set_index("creator_id").suspicious.reindex(a.index).fillna("")
+    hit = a.risk.isin(["high", "medium"])
+    bad = truth != ""
+    return dict(planted=int(bad.sum()), flagged=int(hit.sum()), recall=float(hit[bad].mean()),
+                precision=float(bad[hit].mean()) if hit.any() else 0.0,
+                by_kind={k: float(hit[truth == k].mean()) for k in data.KINDS if (truth == k).any()})
 
-def main():
-    c, p, g = data.load()
+def run(path=data.DATA):
+    """Train, save the model and write every result, all from the data in path."""
+    c, p, g = data.load(path)
     table = model.features(c, p, g)
     models = model.fit(table)
-    MODELS.parent.mkdir(exist_ok=True)
-    joblib.dump({"models": models, "features": model.FEATURES, "source": data.source()}, MODELS)
+    joblib.dump({"models": models, "features": model.FEATURES, "source": data.source(path)}, path / "model.joblib")
     share = trends.weekly_share(p)
-    report = dict(source=data.source(), accuracy=accuracy(table, models), llm_baseline=llm_baseline(table, models),
-                  portfolio=portfolio(models), trends=trends.backtest(share), anomaly_injection=injection_check(c, p, g))
-    (data.ROOT / "metrics.json").write_text(json.dumps(report, indent=2))
-    print(json.dumps(report, indent=2))
+    report = dict(source=data.source(path), accuracy=accuracy(table, models), llm_baseline=llm_baseline(table, models),
+                  portfolio=portfolio(models, path), trends=trends.backtest(share),
+                  detection=detection_check(c, p, g, data.comments(path)))
+    (path / "metrics.json").write_text(json.dumps(report, indent=2), encoding="utf8")
+    return report
+
+def main():
+    data.ensure()
+    print(json.dumps(run(), indent=2))
 
 if __name__ == "__main__":
     main()
