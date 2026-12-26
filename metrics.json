@@ -1,0 +1,92 @@
+{
+  "source": {
+    "synthetic": false,
+    "name": "YouNiverse (English YouTube, CC BY 4.0)",
+    "creators": 2262,
+    "posts": 305236,
+    "window": [
+      "2017-01-01",
+      "2019-09-01"
+    ],
+    "comment_counts_missing": 0.0,
+    "sponsored_share": 0.006182101718014913
+  },
+  "accuracy": {
+    "test_from": "2019-07-03",
+    "views": {
+      "test_posts": 45006,
+      "mae_model": 0.7879475179350208,
+      "mae_recent_mean": 1.0807248067811386,
+      "mae_recent_median": 0.8040150024223597,
+      "coverage_80": 0.7814513620406168,
+      "median_abs_pct_error": 0.5365697003347369
+    },
+    "likes": {
+      "test_posts": 45006,
+      "mae_model": 0.6558758878144251,
+      "mae_recent_mean": 0.8415098146598016,
+      "mae_recent_median": 0.6689226298436529,
+      "coverage_80": 0.822379238323779,
+      "median_abs_pct_error": 0.451222008954188
+    },
+    "comments": {
+      "test_posts": 45006,
+      "mae_model": 0.6577317633900923,
+      "mae_recent_mean": 0.8006036764623928,
+      "mae_recent_median": 0.664244566115901,
+      "coverage_80": 0.8575078878371772,
+      "median_abs_pct_error": 0.49192783500728016
+    }
+  },
+  "llm_baseline": {
+    "status": "not run: GEMINI_API_KEY was not set"
+  },
+  "portfolio": {
+    "runs": 60,
+    "views": {
+      "most_followed": {
+        "median_lift": 8.246927618497192,
+        "win_rate": 0.9833333333333333
+      },
+      "recent_views": {
+        "median_lift": 0.35866500945315516,
+        "win_rate": 0.7
+      },
+      "random": {
+        "median_lift": 8.841709299712036,
+        "win_rate": 1.0
+      }
+    },
+    "engagement": {
+      "most_followed": {
+        "median_lift": 6.4922317619498555,
+        "win_rate": 0.9833333333333333
+      },
+      "recent_views": {
+        "median_lift": 0.7493543236810348,
+        "win_rate": 0.9166666666666666
+      },
+      "random": {
+        "median_lift": 8.658688534045487,
+        "win_rate": 1.0
+      }
+    }
+  },
+  "trends": {
+    "tags": 60,
+    "horizon_weeks": 8,
+    "mae": {
+      "arima": 0.0016280320435500338,
+      "last_week": 0.0020076112211456143,
+      "mean_8_weeks": 0.0016592673858179994
+    },
+    "coverage_80": 0.89375
+  },
+  "anomaly_injection": {
+    "injected": 45,
+    "follower_multiplier": 12,
+    "flagged_before": 0.3111111111111111,
+    "flagged_after": 0.5555555555555556,
+    "share_of_all_creators_flagged": 0.2581786030061892
+  }
+}

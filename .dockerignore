@@ -1,0 +1,6 @@
+.venv
+data/raw
+web/node_modules
+web/dist
+plans.db
+__pycache__
