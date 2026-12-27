@@ -18,6 +18,8 @@ export default function App() {
   const [page, setPage] = useState(pageFromHash)
   const [text, setText] = useState(EXAMPLES[0].text)
   const [budget, setBudget] = useState('')
+  const [brand, setBrand] = useState('')
+  const [cats, setCats] = useState([])          // creator categories, for a product without a preset
   const [plan, setPlan] = useState(null)
   const latest = useRef(0)                      // answers to older requests are ignored
   const [made, setMade] = useState(null)        // brief and budget the plan was made from
@@ -51,6 +53,7 @@ export default function App() {
     return () => { current = false; clearTimeout(timer) }
   }, [text, budget])
   const go = p => { location.hash = p; setPage(p); window.scrollTo(0, 0) }
+  const visit = p => { if (!failed && !msg?.min) setMsg(null); go(p) }   // old answers go; an error that offers a fix stays
 
   const edited = !!(plan && made && (text !== made.text || budget !== made.budget))
   const stale = !!plan && (edited || !!failed || busy)
@@ -58,7 +61,7 @@ export default function App() {
   function take(r) {
     // One budget everywhere: the brief and the box show what this plan uses.
     const q = r.requirements, inputs = { text: q.brief_text, budget: String(q.budget_box) }
-    fromBrief.current = null
+    fromBrief.current = q.brief_budget ?? null   // so that editing the brief moves the box again
     setText(inputs.text); setBudget(inputs.budget); setMade(inputs)
     setPlan(r)
     setFailed(null)
@@ -69,7 +72,7 @@ export default function App() {
     const ticket = ++latest.current
     const box = value ?? (budget ? Math.round(Number(budget)) : null)
     if (value !== undefined) setBudget(String(value))
-    const r = await api('/api/plan', { brief: text, budget: box, budget_from: choice || null })
+    const r = await api('/api/plan', { brief: text, budget: box, budget_from: choice || null, brand, categories: cats.length ? cats : null })
     if (ticket !== latest.current) return
     setBusy(false)
     if (r.ok) { take(r); go('plan'); return }
@@ -109,7 +112,7 @@ export default function App() {
 
   const locked = !!plan?.approved
   const canEdit = !!plan && !busy && !edited && !locked
-  const ctx = { info, plan, stale, edited, failed, busy, locked, canEdit, text, setText, budget, setBudget, check, ask, create: (c, v) => create(c, v), revise, replan, approve, go,
+  const ctx = { info, brand, setBrand, cats, setCats, plan, stale, edited, failed, busy, locked, canEdit, text, setText, budget, setBudget, check, ask, create: (c, v) => create(c, v), revise, replan, approve, go,
     openCreator: setOpen, openVersion, undo: () => openVersion(plan.parent), restore: () => { setFailed(null); setMsg(null) } }
   const View = { brief: Brief, plan: Plan, creators: Creators, compare: Compare, history: History, data: Evidence }[page] || Brief
   const needsPlan = ['plan', 'creators', 'compare'].includes(page)
@@ -118,16 +121,17 @@ export default function App() {
     <aside className="side">
       <div className="brand">Spend It Right</div>
       <nav aria-label="Sections">
-        {PAGES.map(([id, label]) => <button key={id} aria-current={page === id ? 'page' : undefined} onClick={() => go(id)}><Icon name={id} />{label}</button>)}
+        {PAGES.map(([id, label]) => <button key={id} aria-current={page === id ? 'page' : undefined} onClick={() => visit(id)}><Icon name={id} />{label}</button>)}
       </nav>
       <nav className="foot" aria-label="About the data">
-        <button aria-current={page === 'data' ? 'page' : undefined} onClick={() => go('data')}><Icon name="data" />Data and accuracy</button>
+        <button aria-current={page === 'data' ? 'page' : undefined} onClick={() => visit('data')}><Icon name="data" />Data and accuracy</button>
       </nav>
     </aside>
     <main>
       <DataBadges info={info} />
       {msg && page !== 'data' && <Note kind={msg.kind} icon={msg.kind ? 'warn' : 'info'} role={msg.kind ? 'alert' : 'status'}>
         {msg.text}
+        <button className="ghost small dismiss" onClick={() => setMsg(null)}>Dismiss</button>
         {msg.min && (msg.fresh || canEdit) && <div className="row">
           {check?.brief_budget && <button className="small ghost" disabled={check.brief_budget < msg.min} title={check.brief_budget < msg.min ? 'Below the smallest workable budget' : undefined}
             onClick={() => msg.fresh ? create('brief', check.brief_budget) : replan({ budget: check.brief_budget })}>Use {rupees(check.brief_budget)} from brief</button>}

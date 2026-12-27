@@ -1,16 +1,19 @@
 import React, { useState } from 'react'
 import { rupees, short } from '../api.js'
 import { TrendCard } from '../charts.jsx'
+import { Risk } from '../ui.jsx'
 import { PlanHead } from './common.jsx'
 import Requirements from '../Requirements.jsx'
 import Ranges from '../Ranges.jsx'
 
-const QUICK = ['Prioritise engagement', 'Prioritise reach', 'Favour emerging creators', 'At most 6 creators']
+const QUICK = ['Prioritise engagement', 'Prioritise reach', 'Favour emerging creators', 'At most 6 creators', 'How confident are you?',
+  'What could prove this plan wrong?', 'What alternatives were sacrificed?']
+const AGENTS = { trend_scout: 'Trend Scout', influencer_intel: 'Influencer Intel', auditor: 'Campaign Auditor', optimiser: 'Budget Optimizer' }
 
 /* Only creators that are on the page: from the plan and its left-out list. */
 function suggestions(plan) {
   const last = plan.rows[plan.rows.length - 1]
-  return [`Why was ${plan.rows[0].alias} selected?`, plan.sacrificed[0] && `Why was ${plan.sacrificed[0].alias} not selected?`,
+  return [`Why was ${plan.rows[0].alias} selected?`, `Why was ${last.alias} given a lower budget?`, plan.sacrificed[0] && `Why was ${plan.sacrificed[0].alias} not selected?`,
     `Remove ${last.alias}`, `Reduce the budget to ${rupees(Math.round(plan.budget * 0.6))}`].filter(Boolean)
 }
 
@@ -49,6 +52,22 @@ export default function Plan(props) {
       </div>
     </section>
 
+    <section className="card scroll">
+      <h2>Creators in the plan</h2>
+      <p className="muted">Rank is by the value of one post: predicted performance, brand fit, trend and risk. Figures are expected per post.</p>
+      <table className="stack" data-testid="plan-creators">
+        <thead><tr><th>Rank</th><th>Creator</th><th>Posts</th><th>Budget</th><th>Views</th><th>Likes</th><th>Comments</th><th>Engagement rate</th><th>Risk</th></tr></thead>
+        <tbody>{[...plan.rows].sort((a, b) => (a.rank || 0) - (b.rank || 0)).map(r => <tr key={r.id}>
+          <td data-label="Rank">{r.rank ?? '–'}</td>
+          <td data-label="Creator"><button className="ghost small" onClick={() => openCreator(r.id)}>{r.alias}</button></td>
+          <td data-label="Posts">{r.posts}</td><td data-label="Budget">{rupees(r.spend)}</td>
+          <td data-label="Views">{short(r.views[1])}</td><td data-label="Likes">{short(r.likes[1])}</td><td data-label="Comments">{short(r.comments[1])}</td>
+          <td data-label="Engagement rate">{r.engagement_rate === undefined ? '–' : `${(r.engagement_rate * 100).toFixed(1)}%`}</td>
+          <td data-label="Risk"><Risk level={r.risk} /></td>
+        </tr>)}</tbody>
+      </table>
+    </section>
+
     <section className="card">
       <h2>Predicted views per post</h2>
       <Ranges rows={plan.rows} open={openCreator} />
@@ -69,12 +88,29 @@ export default function Plan(props) {
         <button key={s} data-testid="suggestion" className="ghost small" disabled={!canEdit} onClick={() => send(s)}>{s}</button>)}</div>
     </section>
 
+    {plan.category_facts && <section className="card scroll">
+      <h2>Content categories</h2>
+      <table><thead><tr><th>Category</th><th>Creators chosen</th><th>Budget</th><th>Median views, last 8 weeks against the 8 before</th></tr></thead>
+        <tbody>{plan.category_facts.map(k => <tr key={k.name}><td>{k.name}</td><td>{k.creators}</td><td>{rupees(k.spend)}</td>
+          <td>{k.views_change >= 0 ? '+' : ''}{(k.views_change * 100).toFixed(0)}%</td></tr>)}</tbody></table>
+    </section>}
+
     <section className="card">
       <h2>Content themes</h2>
-      <p className="muted">{plan.themes.length ? `Rising: ${plan.themes.join(', ')}` : 'No rising tag in these categories.'}</p>
+      <p>{plan.themes.length ? <><b>Rising and related to the product:</b> {plan.themes.join(', ')}</> : 'No rising tag is related to this product.'}</p>
+      {plan.other_rising?.length > 0 && <p className="muted">Also rising in these categories, not about the product: {plan.other_rising.join(', ')}</p>}
       <details><summary>Tag trends and 8-week forecasts</summary>
         <div className="grid" style={{ marginTop: 16 }}>{plan.trends.map(t => <TrendCard key={t.tag} t={t} />)}</div>
       </details>
+    </section>
+
+    <section className="card">
+      <details><summary>How the agents worked</summary>
+        <ul>{Object.entries(plan.agents).map(([k, v]) => <li key={k}><b>{AGENTS[k] || k}:</b> {v}</li>)}</ul>
+      </details>
+      {plan.unavailable && <details data-testid="unavailable"><summary>What this data cannot tell you</summary>
+        <table><tbody>{plan.unavailable.map(u => <tr key={u.what}><td>{u.what}</td><td><span className="tag medium">Unavailable</span></td><td>{u.why}</td></tr>)}</tbody></table>
+      </details>}
     </section>
   </div>
 }

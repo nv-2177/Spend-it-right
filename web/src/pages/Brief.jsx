@@ -16,13 +16,15 @@ function BudgetState({ check }) {
     <b data-testid="active-budget">{!check.budget ? 'No budget yet' : check.conflict
       ? `Two budgets: ${rupees(check.brief_budget)} in the brief, ${rupees(check.budget)} in the box. You will be asked which to use.`
       : `Budget: ${rupees(check.budget)}, ${source}`}</b>
-    <small data-testid="budget-check">{!check.product ? 'Name a product to see the smallest workable budget.' : !check.min_budget ? 'No budget works for this product.'
+    <small data-testid="budget-check">{!check.product ? 'The smallest workable budget is shown once a product with a preset is named.' : !check.min_budget ? 'No budget works for this product.'
       : check.workable === false ? `Too low. The smallest workable budget for ${check.product} is ${rupees(check.min_budget)}.`
       : `Smallest workable budget for ${check.product}: ${rupees(check.min_budget)}.`}</small>
   </div>
 }
 
-export default function Brief({ text, setText, budget, setBudget, create, busy, plan, edited, check, ask }) {
+export default function Brief({ info, brand, setBrand, cats, setCats, text, setText, budget, setBudget, create, busy, plan, edited, check, ask }) {
+  const unknown = check && !check.product && !!text.trim()
+  const pick = c => setCats(cats.includes(c) ? cats.filter(x => x !== c) : [...cats, c])
   return <>
     <div className="pagehead"><h1>Brief</h1></div>
     <form className="card" onSubmit={e => { e.preventDefault(); create() }} noValidate>
@@ -33,7 +35,14 @@ export default function Brief({ text, setText, budget, setBudget, create, busy, 
         <label className="grow"><span>Budget in rupees</span>
           <input type="number" min="1" step="1" value={budget} onChange={e => setBudget(e.target.value)} />
         </label>
+        <label className="grow"><span>Brand name (optional)</span>
+          <input type="text" maxLength="80" value={brand} onChange={e => setBrand(e.target.value)} />
+        </label>
       </div>
+      {unknown && info?.categories && <fieldset className="pick">
+        <legend>No preset for this product. Pick the creator categories to search:</legend>
+        <div className="chips">{info.categories.map(c => <label key={c} className="chip"><input type="checkbox" checked={cats.includes(c)} onChange={() => pick(c)} />{c}</label>)}</div>
+      </fieldset>}
       <h3>Examples</h3>
       <div className="row">{EXAMPLES.map(x => <button type="button" key={x.name} className="ghost" aria-pressed={text === x.text} onClick={() => { setText(x.text); setBudget('') }}>{x.name}</button>)}</div>
       <div className="row" style={{ marginTop: 24 }}>

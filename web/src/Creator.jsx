@@ -1,14 +1,13 @@
-import React, { useEffect, useRef, useState } from 'react'
-import { api } from './api.js'
+import React, { useEffect, useRef } from 'react'
+import { short, useApi } from './api.js'
 import { History, Followers } from './charts.jsx'
 import { Icon, Loading, Note, Risk } from './ui.jsx'
 
 /* Side panel. A native modal dialog gives focus trapping and Escape to close. */
 export default function Creator({ plan, id, onClose }) {
-  const [d, setD] = useState(null)
+  const d = useApi(`/api/plans/${plan.plan_id}/creators/${id}`)
   const ref = useRef(null)
   useEffect(() => { if (!ref.current.open) ref.current.showModal() }, [])
-  useEffect(() => { setD(null); api(`/api/plans/${plan.plan_id}/creators/${id}`).then(setD) }, [plan.plan_id, id])
 
   return <dialog ref={ref} onClose={onClose} aria-label="Creator details">
     <div className="pagehead">
@@ -20,6 +19,8 @@ export default function Creator({ plan, id, onClose }) {
       <h2>{d.selected ? `In the plan: ${d.selected} ${d.selected > 1 ? 'posts' : 'post'}` : 'Why not selected?'}</h2>
       {!d.selected && <Note>{d.not_selected}</Note>}
       <ul>{d.why.map(w => <li key={w}>{w}</li>)}</ul>
+      <h3>Expected per post</h3>
+      <table><tbody>{['views', 'likes', 'comments'].map(k => <tr key={k}><td>{k}</td><td>{short(d.predicted[k][1])}</td><td>{short(d.predicted[k][0])} to {short(d.predicted[k][2])}</td></tr>)}</tbody></table>
       <h3>This could prove wrong if</h3>
       <ul>{d.wrong.map(w => <li key={w}>{w}</li>)}</ul>
       <h3>Views: last {d.history.length} posts, then the expected next one</h3>

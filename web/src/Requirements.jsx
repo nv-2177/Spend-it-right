@@ -37,7 +37,7 @@ export default function Requirements({ plan, info, busy, canEdit, failed, replan
     <h2>Understood as</h2>
     <div className="chips">
       <label className="chip">Product
-        <select value={q.product} disabled={off} onChange={e => replan({ product: e.target.value })}>{(info?.products || [q.product]).map(p => <option key={p}>{p}</option>)}</select>
+        <select value={q.product} disabled={off} onChange={e => replan({ product: e.target.value })}>{q.product === 'other' && <option value="other">other product</option>}{(info?.products || [q.product]).map(p => <option key={p}>{p}</option>)}</select>
       </label>
       <NumberChip label="Budget ₹" value={plan.budget} min={1} max={1e10} step={1000} disabled={off} onCommit={n => replan({ budget: n })} />
       <label className="chip">Goal
@@ -48,10 +48,19 @@ export default function Requirements({ plan, info, busy, canEdit, failed, replan
       <NumberChip label="Max creators" value={c.max_creators} min={1} max={30} disabled={off} onCommit={n => replan({ max_creators: n })} />
       <NumberChip label="Reserve %" value={Math.round(c.reserve * 100)} min={0} max={50} disabled={off} onCommit={n => replan({ reserve: n / 100 })} />
       <label className="chip"><input type="checkbox" checked={c.emerging} disabled={off} onChange={e => replan({ emerging: e.target.checked })} />Favour emerging</label>
+      <label className="chip"><input type="checkbox" checked={!!c.authentic_first} disabled={off} onChange={e => replan({ authentic_first: e.target.checked })} />Authentic first</label>
+      <label className="chip"><input type="checkbox" checked={!!c.allow_unsafe} disabled={off} onChange={e => replan({ allow_unsafe: e.target.checked })} />Allow brand-safety topics</label>
       <label className="chip"><input type="checkbox" checked={c.low_risk_only} disabled={off} onChange={e => replan({ low_risk_only: e.target.checked })} />Low risk only</label>
-      {q.audience_age && <span className="chip plain">Age {q.audience_age.join('–')}, not verifiable</span>}
-      <span className="chip plain">{plan.categories.join(', ')}</span>
     </div>
+    {(q.audience_age || q.audience?.length > 0) && <p data-testid="audience">
+      <b>Audience: {[...(q.audience || []), q.audience_age && `ages ${q.audience_age.join('–')}`].filter(Boolean).join(', ')}.</b>{' '}
+      <span className="tag medium">Not applied</span> The data has no audience ages or locations, so this cannot change which creators are chosen.</p>}
+    {c.authentic_first && <p className="muted">Authentic creators first: medium and uncertain risk count for 40% of their value instead of 70% and 60%. Follower counts are never used to rank.</p>}
+    <fieldset className="pick"><legend>Creator categories</legend><div className="chips">
+      {(info?.categories || plan.categories).map(k => <label key={k} className="chip"><input type="checkbox" checked={plan.categories.includes(k)}
+        disabled={off || (plan.categories.length === 1 && plan.categories[0] === k)}
+        onChange={e => replan({ categories: e.target.checked ? [...plan.categories, k] : plan.categories.filter(x => x !== k) })} />{k}</label>)}
+    </div></fieldset>
     <BudgetSlider key={`${plan.plan_id}-${!!failed}`} budget={plan.budget} busy={busy} disabled={plan.approved} replan={replan} />
     <p className="muted" data-testid="budget-source">Budget used: {budgetSource(plan)}</p>
   </section>

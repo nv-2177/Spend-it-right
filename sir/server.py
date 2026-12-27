@@ -1,5 +1,5 @@
 """FastAPI server. Plans are versioned in SQLite; an approved version is never changed."""
-import json, os, sqlite3, threading
+import json, os, re, sqlite3, threading
 from datetime import datetime, timezone
 from contextlib import closing
 from typing import Literal
@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from . import data, brief, audit, llm, export
-from .optimiser import rupees, score
+from .optimiser import rupees
 from . import optimiser
 from .core import load_planner
 
@@ -16,6 +16,8 @@ class BriefIn(BaseModel):
     brief: str = Field(max_length=4000)
     budget: int | None = Field(None, gt=0, le=10**10)
     product: str | None = None
+    categories: list[Literal[tuple(data.CATS)]] | None = Field(None, max_length=len(data.CATS))
+    brand: str = Field("", max_length=80)
     budget_from: Literal["brief", "box", "minimum"] | None = None
 
 class CheckIn(BaseModel):
@@ -37,6 +39,12 @@ class Changes(BaseModel):
     reserve: float | None = Field(None, ge=0, le=0.5)
     emerging: bool | None = None
     low_risk_only: bool | None = None
+    categories: list[Literal[tuple(data.CATS)]] | None = Field(None, min_length=1, max_length=len(data.CATS))
+    min_creators: int | None = Field(None, ge=1, le=30)
+    max_share: float | None = Field(None, gt=0, le=1)
+    authentic_first: bool | None = None
+    decay: float | None = Field(None, gt=0, le=1)
+    allow_unsafe: bool | None = None
     pinned: list[int] | None = Field(None, max_length=50)
     excluded: list[int] | None = Field(None, max_length=500)
 
@@ -88,10 +96,16 @@ def make_app(planner=None, db=None):
     lock = threading.Lock()  # the planner's caches are shared between request threads
     app = FastAPI(title="Spend It Right")
 
+    @app.exception_handler(Exception)
+    async def crashed(request, error):
+        # A JSON answer, so the screen reports a failure instead of "the server did not answer".
+        print(f"{request.url.path} failed: {type(error).__name__}: {error}")
+        return JSONResponse(fail("Something went wrong on the server. Nothing was changed. Try again."), status_code=500)
+
     @app.get("/api/info")
     def info():
         report = planner.path / "metrics.json"
-        return {"source": planner.source, "llm": llm.available(), "products": list(brief.PRODUCTS),
+        return {"source": planner.source, "llm": llm.available(), "products": list(brief.PRODUCTS), "categories": data.CATS,
                 "creators": len(planner.base), "metrics": json.loads(report.read_text()) if report.exists() else None}
 
     SOURCES = {"brief": "the brief", "box": "the budget box", "minimum": "the minimum budget"}
@@ -113,8 +127,13 @@ def make_app(planner=None, db=None):
         with lock:
             req = brief.parse(body.brief)
             stated, box = req["budget"], body.budget
+            custom = None
             if body.product in brief.PRODUCTS:
                 req["product"], req["categories"] = body.product, brief.PRODUCTS[body.product][0]
+            elif not req["product"] and body.categories:
+                # A product without a preset: the manager picks categories, the brief's words match creators.
+                custom = brief.words_for(body.brief)
+                req["product"], req["categories"] = "other", body.categories
             chosen = body.budget_from
             if not chosen:
                 if stated and box and stated != box:
@@ -124,9 +143,15 @@ def make_app(planner=None, db=None):
             req["budget"] = stated if chosen == "brief" and stated else box or stated
             req["missing"] = [k for k in ("product", "budget") if not req[k]]
             if req["missing"]:
-                ask = {"product": "what you are selling (" + ", ".join(brief.PRODUCTS) + ")", "budget": "the total budget, for example ₹5,00,000"}
-                return fail("Please tell me " + " and ".join(ask[k] for k in req["missing"]) + ".", requirements=req)
-            cons = {"budget": req["budget"], "engagement": req["engagement"], "categories": req["categories"]}
+                ask = {"product": "what you are selling (" + ", ".join(brief.PRODUCTS) + "), or pick creator categories for another product",
+                       "budget": "the total budget, for example ₹5,00,000"}
+                return fail("Please tell me " + " and ".join(ask[k] for k in req["missing"]) + ".", requirements=req,
+                            needs_categories="product" in req["missing"])
+            cons = {"budget": req["budget"], "engagement": req["engagement"], "categories": req["categories"],
+                    "authentic_first": req["authenticity_first"]}
+            if custom is not None:
+                cons["words"] = custom
+            req["brand"] = body.brand.strip()
             res = planner.plan(req["product"], cons)
             if not res["ok"]:
                 return {**res, "brief_budget": stated, "box_budget": box}
@@ -134,6 +159,7 @@ def make_app(planner=None, db=None):
             req["budget_from"] = SOURCES["brief" if chosen == "box" and stated == req["budget"] else chosen]
             req["brief_text"] = brief.with_budget(body.brief, req["budget"])
             req["budget_box"] = req["budget"]
+            req["brief_budget"] = brief.money(req["brief_text"])  # the screen needs it to keep the box in step
             res["requirements"] = req
             return store.save(req["product"], res)
 
@@ -147,12 +173,15 @@ def make_app(planner=None, db=None):
             low = body.text.strip().lower()
             if low.startswith("why"):
                 return answer(product, old, body.text)
+            unknown = [n for n in re.findall(r"creator\s*#?(\d+)", low) if f"Creator {int(n):04d}" not in planner.ids]
+            if unknown:
+                return fail(f"There is no active Creator {int(unknown[0]):04d}. The plan is unchanged.", unchanged=True)
             cons, done = brief.revise(body.text, old["constraints"], planner.ids)
-            if not done and (low.startswith(("how", "what")) or low.endswith("?")):
+            if not done and (low.startswith(("how", "what", "which", "is ", "are ", "can ")) or low.endswith("?")):
                 return answer(product, old, body.text)
             if not done:
                 return fail(unchanged=True, why="I did not understand that change. The plan is unchanged. Try: reduce the budget to ₹6,00,000; remove Creator 0012; "
-                            "prioritise engagement; favour emerging creators; at most 6 creators; keep a 20% reserve.")
+                            "prioritise engagement; change the objective to awareness; favour emerging creators; at most 6 creators; keep a 20% reserve.")
             return apply(body.plan_id, row, product, cons, done)
 
     def apply(parent, row, product, cons, done):
@@ -161,14 +190,18 @@ def make_app(planner=None, db=None):
         res = planner.plan(product, cons)
         if not res["ok"]:
             return res
+        same = [(r["id"], r["posts"]) for r in old["rows"]] == [(r["id"], r["posts"]) for r in res["rows"]]
         a, b = {r["alias"]: r["posts"] for r in old["rows"]}, {r["alias"]: r["posts"] for r in res["rows"]}
         res["changes"] = done + [f"{k}: {a.get(k, 0)} → {b.get(k, 0)} posts" for k in sorted(a.keys() | b.keys()) if a.get(k, 0) != b.get(k, 0)]
         res["changes"].append(f"Expected views: {old['totals']['views'][1]:,} → {res['totals']['views'][1]:,}")
+        if same and done:
+            res["changes"].append("The creators and post counts did not change: they are still the best choice under the new setting.")
         res["requirements"] = {**old["requirements"], "product": product, "budget": res["budget"],
                                "engagement": res["constraints"]["engagement"]}
         if res["budget"] != old["budget"]:
             res["requirements"].update(budget_from="your change", budget_box=res["budget"],
                                        brief_text=brief.with_budget(old["requirements"]["brief_text"], res["budget"]))
+        res["requirements"]["brief_budget"] = brief.money(res["requirements"]["brief_text"])
         return store.save(product, res, parent)
 
     @app.post("/api/replan")
@@ -183,12 +216,18 @@ def make_app(planner=None, db=None):
             done = []
             if product != row["product"]:
                 cons["categories"] = brief.PRODUCTS[product][0]
+                cons.pop("words", None)
                 done.append(f"Product set to {product}")
             words = {"budget": lambda v: f"Budget set to {rupees(v)}", "engagement": lambda v: f"Engagement weighted at {v:.0%}",
                      "max_creators": lambda v: f"At most {v} creators", "reserve": lambda v: f"Reserve set to {v:.0%}",
                      "emerging": lambda v: "Emerging creators boosted" if v else "Emerging boost off",
-                     "low_risk_only": lambda v: "Low-risk creators only" if v else "Medium-risk creators allowed again"}
-            before = row["body"]["constraints"]
+                     "low_risk_only": lambda v: "Low-risk creators only" if v else "Medium-risk creators allowed again",
+                     "categories": lambda v: "Categories set to " + ", ".join(v),
+                     "min_creators": lambda v: f"At least {v} creators", "max_share": lambda v: f"At most {v:.0%} of budget per creator",
+                     "authentic_first": lambda v: "Authentic creators first" if v else "Normal risk discounts",
+                     "decay": lambda v: "Repeat posts count in full" if v >= 1 else f"Repeat posts count {v:.0%}",
+                     "allow_unsafe": lambda v: "Creators with brand-safety topics allowed" if v else "Creators with brand-safety topics held back"}
+            before = {**optimiser.DEFAULTS, **row["body"]["constraints"]}
             done += [words[k](v) for k, v in new.items() if k in words and before.get(k) != v]
             for key, on, off in (("pinned", "Pinned", "Unpinned"), ("excluded", "Excluded", "Allowed again")):
                 if key in new:
@@ -197,27 +236,47 @@ def make_app(planner=None, db=None):
                     done += [f"{on} {names.get(i, i)}" for i in sorted(now - was)] + [f"{off} {names.get(i, i)}" for i in sorted(was - now)]
             return apply(body.plan_id, row, product, cons, done)
 
+    QUESTIONS = ("why Creator 0012 was selected, rejected or given a small budget; how confident the plan is; "
+                 "what alternatives were given up; what could prove the plan wrong")
+
     def answer(product, old, text):
         """Questions change nothing. They are answered from the plan's own numbers."""
-        found = brief.aliases_in(text, planner.ids)
-        if not found:
-            return fail("Ask about a creator by number, for example: why was Creator 0012 not selected?")
-        alias, cid = found[0]
-        t = planner.table(product)
+        low = text.lower()
+        cons = old["constraints"]
+        t = planner.table(product, cons)
         chosen = {r["id"]: r for r in old["rows"]}
-        if cid in chosen:
+        posts = {r["id"]: r["posts"] for r in old["rows"]}
+        found = brief.aliases_in(text, planner.ids)
+        done = lambda said, cid=None: {"ok": True, "answer": said, "creator_id": cid}
+        if found:
+            alias, cid = found[0]
+            if cid not in chosen:
+                return done(f"{alias} is not in the plan. " + planner.excluded_because(product, t, cid, cons), cid)
             r = chosen[cid]
-            text = (f"{alias} is in the plan with {r['posts']} post(s), ₹{r['spend']:,}. " + ". ".join(r["why"]) +
-                    ". This could prove wrong if: " + "; ".join(r["wrong"]).lower() + ".")
-        else:
-            res = {"constraints": old["constraints"], "score": plan_score(t, old)}
-            text = f"{alias} is not in the plan. " + planner.excluded_because(product, t, cid, res)
-        return {"ok": True, "answer": text, "creator_id": cid}
-
-    def plan_score(t, old):
-        c = {**optimiser.DEFAULTS, **old["constraints"]}
-        s = score(t, c)
-        return float(sum(s[r["id"]] * sum(c["decay"] ** k for k in range(r["posts"])) for r in old["rows"]))
+            if re.search(r"lower|less|smaller|more|higher|budget|only", low):
+                return done(planner.budget_reason(product, t, cid, cons, posts), cid)
+            if re.search(r"wrong|risk", low):
+                return done(f"The choice of {alias} could prove wrong if: " + "; ".join(r["wrong"]) + ".", cid)
+            return done(f"{alias} is in the plan with {r['posts']} post(s), ₹{r['spend']:,}. " + ". ".join(r["why"]) + ".", cid)
+        if re.search(r"confiden|certain|sure|reliab|accura", low):
+            x = old["totals"]["views"]
+            said = f"The model puts 80% of outcomes between {x[0]:,} and {x[2]:,} total views, with {x[1]:,} in the middle. "
+            file = planner.path / "metrics.json"
+            if file.exists():
+                a = json.loads(file.read_text())["accuracy"]["views"]
+                said += (f"On {a['test_posts']:,} later posts the model had not seen, {a['coverage_80']:.0%} of actual views fell inside "
+                         "its per-post range. ")
+            return done(said + "That was measured on simulated data only, so it says nothing about real creators.")
+        if re.search(r"alternativ|sacrific|given up|left out|instead", low):
+            return done("Given up to stay within the limits: " + " ".join(f"{x['alias']}: {x['why']}" for x in old["sacrificed"]))
+        if re.search(r"wrong|risk|fail", low):
+            flagged = [r["alias"] for r in old["rows"] if r["risk"] != "low"]
+            top = max(old["rows"], key=lambda r: r["views"][1])
+            said = (f"The plan could prove wrong if real prices are higher than the simulated ones; if {top['alias']}, which carries "
+                    f"{top['views'][1] * top['posts'] / max(sum(r['views'][1] * r['posts'] for r in old['rows']), 1):.0%} of expected views, "
+                    "underperforms; or if these audiences are not the target (there is no audience data). ")
+            return done(said + (f"Review by hand: {', '.join(flagged)}." if flagged else "No chosen creator carries a risk flag."))
+        return fail(f"I can answer: {QUESTIONS}.", unchanged=True)
 
     @app.post("/api/approve")
     def approve(body: ApproveIn):
@@ -239,6 +298,8 @@ def make_app(planner=None, db=None):
         a, b = store.get(before), store.get(after)
         if not a or not b:
             return fail("Plan not found.")
+        if a["body"].get("schema") != 3 or b["body"].get("schema") != 3:
+            return fail("One of these versions was saved by an older build and cannot be compared.")
         a, b = a["body"], b["body"]
         old, new = {r["alias"]: r for r in a["rows"]}, {r["alias"]: r for r in b["rows"]}
         people = [dict(alias=k, before=old.get(k, {}).get("posts", 0), after=new.get(k, {}).get("posts", 0),
@@ -289,12 +350,12 @@ def make_app(planner=None, db=None):
             return JSONResponse(fail("Creator not found."), status_code=404)
         with lock:
             old, product = row["body"], row["product"]
-            out = planner.detail(product, creator_id)
+            out = planner.detail(product, creator_id, old["constraints"])
             chosen = {r["id"]: r["posts"] for r in old["rows"]}
             out["selected"], out["not_selected"] = chosen.get(creator_id, 0), None
             if creator_id not in chosen:
-                t = planner.table(product)
-                out["not_selected"] = planner.excluded_because(product, t, creator_id, {"constraints": old["constraints"], "score": plan_score(t, old)})
+                t = planner.table(product, old["constraints"])
+                out["not_selected"] = planner.excluded_because(product, t, creator_id, old["constraints"])
             return out
 
     dist = data.ROOT / "web" / "dist"

@@ -15,7 +15,7 @@ Needs Python 3.11+ and Node 20+. Commands are for Windows; on macOS or Linux use
     cd web && npm install && npm run build && cd ..
     .venv\Scripts\python -m sir.server      # http://127.0.0.1:8000
 
-No data files, API keys or internet are needed after the installs. The first start generates the data,
+No data files, API keys or internet are needed after the installs. The first start, and the first start after a code change, generates what is missing,
 trains the models and evaluates them, which takes about two minutes. Everything generated is in `data/`;
 delete that folder to rebuild it, along with saved plans.
 
@@ -32,6 +32,15 @@ Docker (not yet tested): `docker build -t spend-it-right . && docker run -p 8000
 There is one budget. The box follows the brief; if you type a different number you are asked which to
 use, and after planning both show the value used. The smallest workable budget is calculated from the
 current prices and limits (30% per creator, at least 4 creators, 50% per category, 10% reserve).
+
+## Briefs, questions and changes
+
+A brief can name a product by another word ("sun cream", "earbuds", a few Hindi terms). For a product
+with no preset, pick the creator categories and the brief's own words are used to match creators.
+Changes and questions can be typed: "increase the budget by 20%", "change the objective to awareness",
+"why was Creator 0012 given a lower budget?", "how confident are you?". Anything the data cannot support
+(audience match, unique reach, shares, real prices, past campaign results) is listed in the app as
+unavailable, with the reason. Without an API key, or if the model call fails, rules read the brief.
 
 ## How it fits together
 

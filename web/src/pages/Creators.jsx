@@ -1,22 +1,21 @@
-import React, { useEffect, useMemo, useState } from 'react'
-import { api, rupees, short } from '../api.js'
+import React, { useMemo, useState } from 'react'
+import { rupees, short, useApi } from '../api.js'
 import { Icon, Risk, Loading, Note } from '../ui.jsx'
 import { PlanHead } from './common.jsx'
 
 const RISK_ORDER = { low: 0, uncertain: 1, medium: 2, high: 3 }
-const COLUMNS = [['alias', 'Creator'], ['posts', 'Posts'], ['price', 'Price per post'], ['views', 'Views per post'], ['fit', 'Brand fit'], ['risk', 'Risk']]
-const value = { alias: c => c.alias, posts: c => c.posts, price: c => c.price, views: c => c.views[1], fit: c => c.fit, risk: c => RISK_ORDER[c.risk] }
+const COLUMNS = [['rank', 'Rank'], ['alias', 'Creator'], ['posts', 'Posts'], ['price', 'Price per post'], ['views', 'Views per post'], ['fit', 'Brand fit'], ['risk', 'Risk']]
+const value = { rank: c => c.rank ?? 1e9, alias: c => c.alias, posts: c => c.posts, price: c => c.price, views: c => c.views[1], fit: c => c.fit, risk: c => RISK_ORDER[c.risk] }
 
 export default function Creators(props) {
   const { plan, openCreator, replan, canEdit } = props
-  const [data, setData] = useState(null)
+  const data = useApi(`/api/plans/${plan.plan_id}/creators`)
   const [search, setSearch] = useState('')
   const [risk, setRisk] = useState('')
   const [category, setCategory] = useState('')
   const [status, setStatus] = useState('plan')
   const [sort, setSort] = useState({ by: 'posts', down: true })
   const [shown, setShown] = useState(50)
-  useEffect(() => { api(`/api/plans/${plan.plan_id}/creators`).then(setData) }, [plan.plan_id])
 
   const rows = useMemo(() => {
     if (!data?.ok) return []
@@ -25,7 +24,7 @@ export default function Creators(props) {
       .sort((a, b) => { const x = value[sort.by](a), y = value[sort.by](b); return (x < y ? -1 : x > y ? 1 : 0) * (sort.down ? -1 : 1) })
   }, [data, search, risk, category, status, sort])
 
-  const by = key => setSort(s => ({ by: key, down: s.by === key ? !s.down : key !== 'alias' }))
+  const by = key => setSort(s => ({ by: key, down: s.by === key ? !s.down : !['alias', 'rank'].includes(key) }))
   function toggle(c, key) {
     if (!canEdit) return
     const con = plan.constraints, on = !c[key], other = key === 'pinned' ? 'excluded' : 'pinned'
@@ -55,10 +54,11 @@ export default function Creators(props) {
           <thead><tr>{COLUMNS.map(([k, l]) => <th key={k} aria-sort={sort.by === k ? (sort.down ? 'descending' : 'ascending') : 'none'}>
             <button onClick={() => by(k)}>{l}{sort.by === k && <Icon name={sort.down ? 'down' : 'up'} />}</button></th>)}<th>Actions</th></tr></thead>
           <tbody>{rows.slice(0, shown).map(c => <tr key={c.id} className={c.excluded ? 'excluded' : ''}>
+            <td data-label="Rank">{c.rank ?? <small>not eligible</small>}</td>
             <td data-label="Creator"><b>{c.alias}</b><small>{c.category}, {short(c.followers)} followers</small></td>
             <td data-label="Posts">{c.posts ? <span className="tag in">{c.posts}</span> : '0'}</td>
             <td data-label="Price (simulated)">{rupees(c.price)}</td>
-            <td data-label="Views per post">{short(c.views[1])}<small>{short(c.views[0])} to {short(c.views[2])}</small></td>
+            <td data-label="Views per post">{short(c.views[1])}<small>{short(c.views[0])} to {short(c.views[2])}, engagement {(c.engagement_rate * 100).toFixed(1)}%</small></td>
             <td data-label="Brand fit">{c.fit.toFixed(2)}</td>
             <td data-label="Risk"><Risk level={c.risk} /></td>
             <td><div className="row">

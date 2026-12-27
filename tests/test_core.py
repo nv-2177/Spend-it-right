@@ -70,7 +70,7 @@ def test_end_to_end(tmp_path):
     assert r["ok"] and r["spend"] <= 900000 and r["totals"]["views"][0] <= r["totals"]["views"][2]
     pid, first = r["plan_id"], r["rows"][0]
     assert client.get(f"/api/plans/{pid}/creators/{first['id']}").json()["checklist"]
-    assert len(client.get(f"/api/plans/{pid}/scenarios").json()["scenarios"]) == 3
+    assert len(client.get(f"/api/plans/{pid}/scenarios").json()["scenarios"]) == 5
     q = client.post("/api/revise", json={"plan_id": pid, "text": f"why was {first['alias']} selected?"}).json()
     assert q["ok"] and first["alias"] in q["answer"]
     again = client.post("/api/revise", json={"plan_id": pid, "text": f"reduce the budget to ₹6,00,000 and remove {first['alias']}"}).json()

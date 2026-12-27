@@ -114,7 +114,7 @@ def ensure(path=DATA):
     current = source(path)
     if current.get("generator") == VERSION and all((path / f).exists() for f in FILES):
         return False
-    for f in ("plans.db", "model.joblib", "metrics.json", "raw"):
+    for f in ("plans.db", "model.joblib", "metrics.json", "trends.joblib", "raw"):
         old = path / f
         shutil.rmtree(old) if old.is_dir() else old.unlink(missing_ok=True)
     print("Generating simulated data...", flush=True)

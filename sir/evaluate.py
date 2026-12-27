@@ -4,7 +4,7 @@ import numpy as np, pandas as pd
 import joblib
 from . import data, model, optimiser, trends, llm, brief
 from .audit import audit
-from .core import Planner
+from .core import Planner, code_stamp
 
 def accuracy(table, models):
     t3 = model.cutoffs(table)[2]
@@ -98,7 +98,7 @@ def run(path=data.DATA):
     c, p, g = data.load(path)
     table = model.features(c, p, g)
     models = model.fit(table)
-    joblib.dump({"models": models, "features": model.FEATURES, "source": data.source(path)}, path / "model.joblib")
+    joblib.dump({"models": models, "code": code_stamp(), "source": data.source(path)}, path / "model.joblib")
     share = trends.weekly_share(p)
     report = dict(source=data.source(path), accuracy=accuracy(table, models), llm_baseline=llm_baseline(table, models),
                   portfolio=portfolio(models, path), trends=trends.backtest(share),

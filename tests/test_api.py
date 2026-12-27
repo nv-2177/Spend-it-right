@@ -49,7 +49,7 @@ def test_blocked_change_reports_a_budget(client, plan):
 
 def test_three_scenarios(client, plan):
     d = client.get(f"/api/plans/{plan['plan_id']}/scenarios").json()
-    assert [s["name"] for s in d["scenarios"]] == ["Balanced", "Engagement first", "Lower risk"]
+    assert [s["name"] for s in d["scenarios"]] == ["Balanced", "Engagement first", "Lower risk", "Reach first", "Spread wider"]
     low = d["scenarios"][2]
     assert all(row["risk"] == "low" for row in low["rows"]) and low["medium_risk"] == 0
     assert d["reference"]["name"] == "Most-followed strategy"

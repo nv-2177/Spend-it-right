@@ -7,7 +7,7 @@ export function PlanHead({ title, plan, stale, edited, failed, busy, approve, un
   const link = kind => stale ? undefined : `/api/plans/${plan.plan_id}/export.${kind}`
   return <>
     <div className="pagehead">
-      <div><h1>{title}</h1><small>Version {plan.plan_id} · {plan.approved ? 'approved and locked' : 'draft'} · {plan.requirements.product}</small></div>
+      <div><h1>{title}</h1><small>Version {plan.plan_id} · {plan.approved ? 'approved and locked' : 'draft'} · {plan.requirements.brand ? `${plan.requirements.brand}, ` : ''}{plan.requirements.product === 'other' ? 'other product' : plan.requirements.product}</small></div>
       <div className="row">
         {failed ? <button className="ghost" onClick={restore}><Icon name="undo" />Restore last plan</button>
           : <button className="ghost" onClick={undo} disabled={!plan.parent || busy}><Icon name="undo" />Undo</button>}

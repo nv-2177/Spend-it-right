@@ -80,6 +80,10 @@ label > span { display: block; font-weight: 600; margin-bottom: 8px; }
 
 .scroll { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; }
+fieldset.pick { border: 0; padding: 0; margin: 16px 0 0; }
+fieldset.pick legend { font-weight: 600; margin-bottom: 8px; padding: 0; }
+.dismiss { margin-left: 8px; }
+summary { cursor: pointer; min-height: 32px; }
 th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
 th { color: var(--muted); font-size: 13px; font-weight: 600; white-space: nowrap; }
 th button { border: 0; background: none; color: inherit; padding: 0; min-height: 24px; font-weight: 600; }

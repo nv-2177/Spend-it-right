@@ -1,4 +1,5 @@
 """Integer programme: which 1st, 2nd and 3rd posts to buy from which creators."""
+import threading
 import numpy as np, pandas as pd
 from scipy import sparse
 from scipy.optimize import milp, LinearConstraint, Bounds
@@ -6,13 +7,14 @@ from scipy.optimize import milp, LinearConstraint, Bounds
 RISK = {"low": 1.0, "medium": 0.7, "uncertain": 0.6, "high": 0.0}
 DEFAULTS = dict(budget=1_000_000, reserve=0.10, max_share=0.30, category_share=0.50, max_posts=3,
                 min_creators=4, max_creators=10, decay=0.75, engagement=0.5, emerging=False, avoid_high=True,
-                excluded=[], pinned=[], categories=None, low_risk_only=False)
+                excluded=[], pinned=[], categories=None, low_risk_only=False, authentic_first=False, allow_unsafe=False)
+STRICT = {"low": 1.0, "medium": 0.4, "uncertain": 0.4, "high": 0.0}  # when the manager asks for authentic creators first
 
 def score(table, c):
     """Value of one post. table: index creator_id with views50, likes50, comments50, risk, fit, trend, emerging."""
     e = table.likes50 + 5 * table.comments50
     v = c["engagement"] * e / e.mean() + (1 - c["engagement"]) * table.views50 / table.views50.mean()
-    r = table.risk.map(RISK)
+    r = table.risk.map(STRICT if c.get("authentic_first") else RISK)
     if not c["avoid_high"]:
         r = r.replace(0.0, 0.5)
     m = np.where(c["emerging"] & table.emerging, 1.25, 1.0)
@@ -25,6 +27,17 @@ def rupees(x):
     while len(head) > 2:
         head, tail = head[:-2], head[-2:] + "," + tail
     return "₹" + (head + "," + tail if head else tail)
+
+SOLVER = threading.Lock()  # one native solve at a time, whoever calls
+
+def solve_programme(objective, **limits):
+    """SciPy's integer solver with a short limit, then a long one: running out of time must never read as "no plan exists"."""
+    for seconds in (0.8, 30):
+        with SOLVER:
+            res = milp(objective, options={"time_limit": seconds, "mip_rel_gap": 0.003}, **limits)
+        if res.x is not None or res.status != 1:  # 1: stopped at the limit
+            break
+    return res
 
 def _programme(t, s, c, feasibility_only=False):
     """Solve the integer programme over creators t. Returns (result, creators used)."""
@@ -51,8 +64,8 @@ def _programme(t, s, c, feasibility_only=False):
     lb = np.zeros(n * K)
     for cid in pinned:
         lb[t.index.get_loc(cid) * K] = 1
-    res = milp(np.zeros(n * K) if feasibility_only else -gain, constraints=cons, integrality=np.ones(n * K),
-               bounds=Bounds(lb, 1), options={"time_limit": 5, "mip_rel_gap": 0.01})
+    res = solve_programme(np.zeros(n * K) if feasibility_only else -gain, constraints=cons, integrality=np.ones(n * K),
+                          bounds=Bounds(lb, 1))
     return res, (t, s, gain)
 
 def _feasible(t, s, c, budget):
@@ -81,6 +94,8 @@ def _eligible(table, c):
         t = t[t.category.isin(c["categories"])]
     if c["low_risk_only"]:
         t = t[t.risk == "low"]
+    if "unsafe" in t and not c["allow_unsafe"]:
+        t = t[(t.unsafe.str.len() == 0) | t.index.isin(c["pinned"])]
     if t.empty:
         return t, None
     s = score(t, c)
@@ -125,7 +140,7 @@ def solve(table, constraints):
     if t.empty:
         return {"ok": False, "why": "No creator is left after the category, risk and exclusion filters.", "min_budget": None}
     if any(p not in t.index for p in c["pinned"]):
-        return {"ok": False, "why": "A pinned creator is excluded, outside the categories or held back for high risk. Unpin them to continue.",
+        return {"ok": False, "why": "A pinned creator is excluded, outside the categories or held back for risk or unsafe content. Unpin them to continue.",
                 "min_budget": None}
     fits = t.price <= c["max_share"] * c["budget"] + 1e-6
     res = None

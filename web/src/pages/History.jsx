@@ -26,7 +26,7 @@ export default function History({ plan, openVersion, go }) {
         <table className="stack"><thead><tr><th>Version</th><th>Product</th><th>Budget</th><th>Spend</th><th>Expected views</th><th>Status</th><th>Saved</th><th></th></tr></thead>
           <tbody>{d.plans.map(v => <tr key={v.plan_id}>
             <td data-label="Version">{v.plan_id}{v.parent ? <small>from {v.parent}</small> : null}</td>
-            <td data-label="Product">{v.product}</td><td data-label="Budget">{rupees(v.budget)}</td><td data-label="Spend">{rupees(v.spend)}</td>
+            <td data-label="Product">{v.product === 'other' ? 'other product' : v.product}</td><td data-label="Budget">{rupees(v.budget)}</td><td data-label="Spend">{rupees(v.spend)}</td>
             <td data-label="Expected views">{short(v.views)}</td>
             <td data-label="Status">{v.approved ? <span className="tag low">Approved</span> : 'Draft'}{v.plan_id === plan?.plan_id && <small>shown now</small>}</td>
             <td data-label="Saved">{new Date(v.created).toLocaleString()}</td>
